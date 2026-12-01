@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sony Sound Connect Desktop
+Comment=Steuerung für Sony ULT WEAR & MDR v2 Kopfhörer
+Exec=/home/dominik/.gemini/antigravity/scratch/sony-sound-connect-desktop/run.sh
+Icon=/home/dominik/.gemini/antigravity/scratch/sony-sound-connect-desktop/icon.svg
+StartupWMClass=sony-sound-connect
+Terminal=false
+Categories=AudioVideo;Audio;Settings;
+Keywords=Sony;Headphones;ULT WEAR;ANC;Equalizer;Bluetooth;

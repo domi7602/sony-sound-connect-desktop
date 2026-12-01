@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171E2E"/>
+      <stop offset="55%" stop-color="#0E121B"/>
+      <stop offset="100%" stop-color="#090B11"/>
+    </linearGradient>
+    <linearGradient id="topSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0B0E17" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ult" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#94A3B8"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+    <linearGradient id="cupShell" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F1F5F9"/>
+      <stop offset="55%" stop-color="#CBD5E1"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="cushion" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#273043"/>
+      <stop offset="100%" stop-color="#111622"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian hardware tile -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" stroke="#2A354E" stroke-width="2.5"/>
+  <rect x="7.5" y="7.5" width="113" height="113" rx="26.5" fill="url(#topSheen)"/>
+  <circle cx="64" cy="64" r="46" fill="url(#ambientGlow)"/>
+
+  <!-- Headband outer ULT glow + metallic arch -->
+  <path d="M 27 68 A 37 38 0 0 1 101 68" fill="none" stroke="url(#ult)" stroke-width="10" stroke-linecap="round" opacity="0.28"/>
+  <path d="M 27 68 A 37 38 0 0 1 101 68" fill="none" stroke="url(#band)" stroke-width="7" stroke-linecap="round"/>
+  <path d="M 30 66 A 34 35 0 0 1 98 66" fill="none" stroke="url(#ult)" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- Left Over-Ear Cup & Cushion -->
+  <rect x="33" y="62" width="7" height="34" rx="3.5" fill="url(#cushion)"/>
+  <rect x="18" y="59" width="18" height="40" rx="9" fill="url(#cupShell)" stroke="#0F172A" stroke-width="1.2"/>
+  <rect x="22" y="66" width="5" height="26" rx="2.5" fill="url(#ult)"/>
+
+  <!-- Right Over-Ear Cup & Cushion -->
+  <rect x="88" y="62" width="7" height="34" rx="3.5" fill="url(#cushion)"/>
+  <rect x="92" y="59" width="18" height="40" rx="9" fill="url(#cupShell)" stroke="#0F172A" stroke-width="1.2"/>
+  <rect x="101" y="66" width="5" height="26" rx="2.5" fill="url(#ult)"/>
+
+  <!-- Center EQ bars -->
+  <rect x="49" y="73" width="6" height="16" rx="3" fill="#38BDF8"/>
+  <rect x="61" y="61" width="6" height="28" rx="3" fill="#818CF8"/>
+  <rect x="73" y="68" width="6" height="21" rx="3" fill="#EC4899"/>
+</svg>

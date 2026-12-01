@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+
+# Reverse-engineered APK artifacts (proprietary, not for publication)
+analysis/
+
+# pycache variant
+.pycache/
