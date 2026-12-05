@@ -83,7 +83,7 @@ class AgentControlServer:
 
     def _handle_client(self, conn: socket.socket) -> None:
         try:
-            conn.settimeout(5.0)
+            conn.settimeout(15.0)
             chunks = []
             while True:
                 data = conn.recv(65536)
@@ -118,7 +118,7 @@ class AgentControlServer:
 def send_rpc(
     request: Dict[str, Any],
     socket_path: Optional[str] = None,
-    timeout: float = 5.0,
+    timeout: float = 15.0,
 ) -> Dict[str, Any]:
     """Client helper to call the running desktop app over the Unix socket."""
     path = socket_path or default_socket_path()

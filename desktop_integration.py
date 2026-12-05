@@ -9,12 +9,13 @@ Handles:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "sony-sound-connect-desktop")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
@@ -72,11 +73,19 @@ DEFAULT_PROFILES: Dict[str, Dict[str, Any]] = {
         "asm_level": 16,
         "asm_voice_focus": True,
         "ult_mode": 0,
-        "eq_preset_id": 0x17,  # Speech
+        "eq_preset_id": 0xA0,
         "eq_bands": [-3, 1, 4, 5, 2, 0],
         "dsee": False,
     },
 }
+
+
+def _c_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
 
 
 def load_config() -> Dict[str, Any]:
@@ -85,7 +94,9 @@ def load_config() -> Dict[str, Any]:
         "auto_ambient_on_call": False,
         "auto_ambient_level": 16,
         "battery_notifications": True,
-        "profiles": dict(DEFAULT_PROFILES),
+        "minimize_to_tray": True,
+        "auto_reconnect": True,
+        "profiles": copy.deepcopy(DEFAULT_PROFILES),
     }
     try:
         if os.path.exists(CONFIG_PATH):
@@ -95,7 +106,12 @@ def load_config() -> Dict[str, Any]:
                 merged = dict(default_cfg)
                 merged.update(data)
                 if not isinstance(merged.get("profiles"), dict) or not merged["profiles"]:
-                    merged["profiles"] = dict(DEFAULT_PROFILES)
+                    merged["profiles"] = copy.deepcopy(DEFAULT_PROFILES)
+                else:
+                    # Migrate legacy broken "Meeting / Call" preset 0x17 + custom bands -> 0xA0 (Custom)
+                    mc = merged["profiles"].get("Meeting / Call")
+                    if isinstance(mc, dict) and mc.get("eq_preset_id") == 0x17 and isinstance(mc.get("eq_bands"), list):
+                        mc["eq_preset_id"] = 0xA0
                 return merged
     except Exception:
         pass
@@ -133,7 +149,11 @@ def get_audio_profiles(mac: str) -> Tuple[str, List[AudioProfile], str]:
         return card, profiles, active
     try:
         out = subprocess.check_output(
-            ["pactl", "list", "cards"], text=True, stderr=subprocess.DEVNULL, timeout=4
+            ["pactl", "list", "cards"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            env=_c_env(),
         )
     except Exception:
         return card, profiles, active
@@ -184,6 +204,7 @@ def set_audio_profile(mac: str, profile_name: str) -> Tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=5,
+            env=_c_env(),
         )
         if res.returncode == 0:
             return True, f"Audio-Profil gewechselt: {profile_name}"
@@ -192,26 +213,60 @@ def set_audio_profile(mac: str, profile_name: str) -> Tuple[bool, str]:
         return False, str(exc)
 
 
+def _get_monitor_source_ids() -> Set[str]:
+    """Return PipeWire/PulseAudio numeric source IDs that are output `.monitor` sources."""
+    monitors: Set[str] = set()
+    try:
+        out = subprocess.check_output(
+            ["pactl", "list", "sources", "short"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            env=_c_env(),
+        )
+        for line in out.splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[1].strip().endswith(".monitor"):
+                monitors.add(parts[0].strip())
+    except Exception:
+        pass
+    return monitors
+
+
 def is_call_or_mic_active(mac: str) -> bool:
-    """Detect whether the headset is in HFP call mode or an app is actively recording audio."""
+    """Detect whether the headset is in HFP call mode or an app is actively recording a real microphone."""
     if mac:
         _, _, active = get_audio_profiles(mac)
         if active.startswith("headset-head-unit"):
             return True
     try:
+        monitor_ids = _get_monitor_source_ids()
         out = subprocess.check_output(
-            ["pactl", "list", "source-outputs"], text=True, stderr=subprocess.DEVNULL, timeout=3
+            ["pactl", "list", "source-outputs"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            env=_c_env(),
         )
-        # Ignore desktop peak meters / monitor streams (cinnamon/pavucontrol/etc.)
+        # Ignore desktop peak meters and sink `.monitor` captures (OBS, screen audio share, visualizers)
         blocks = re.split(r"\nSource Output #\d+\n", "\n" + out)
         for blk in blocks[1:]:
             lower = blk.lower()
             if "corked: yes" in lower:
                 continue
-            if "media.name = \"peak detect\"" in lower or "application.id = \"org.pulseaudio.pavucontrol\"" in lower:
+            if (
+                'media.name = "peak detect"' in lower
+                or 'application.id = "org.pulseaudio.pavucontrol"' in lower
+                or "stream/input/audio/internal" in lower
+            ):
                 continue
-            if "source:" in lower:
-                return True
+            src_match = re.search(r"(?m)^\s*Source:\s*(\S+)", blk)
+            if not src_match:
+                continue
+            src_id = src_match.group(1).strip()
+            if src_id in monitor_ids or src_id.endswith(".monitor"):
+                continue
+            return True
     except Exception:
         pass
     return False

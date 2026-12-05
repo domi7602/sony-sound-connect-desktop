@@ -26,6 +26,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status", help="Live-Status der Kopfhörer, Codecs & Profile anzeigen")
+    sub.add_parser("show", help="Hauptfenster in den Vordergrund holen")
     sub.add_parser("connect", help="Kopfhörer per Bluetooth & MDR verbinden")
     sub.add_parser("disconnect", help="MDR-Verbindung trennen")
     sub.add_parser("toggle-anc", help="Wechselt durch ANC -> Ambient -> Aus")
@@ -88,7 +89,23 @@ def main() -> int:
     p_raw = sub.add_parser("raw", help="Beliebigen JSON-Befehl senden")
     p_raw.add_argument("json_payload")
 
-    args = parser.parse_args()
+    # Allow negative numbers (e.g. `-2`, `-1`) for `eq --bands` and `set voice_guidance_volume`
+    # without Python argparse misinterpreting them as unknown option flags.
+    raw_argv = sys.argv[1:]
+    norm_argv = []
+    i = 0
+    while i < len(raw_argv):
+        tok = raw_argv[i]
+        if tok == "voice_guidance_volume" and i + 1 < len(raw_argv) and raw_argv[i + 1].lstrip("-").isdigit():
+            norm_argv.extend([tok, "--", raw_argv[i + 1]])
+            i += 2
+            continue
+        norm_argv.append(tok)
+        i += 1
+
+    # Note: argparse natively accepts negative integers for `--bands` as long as no flag starts with digits,
+    # and `--` above protects positional `set voice_guidance_volume -1`.
+    args = parser.parse_args(norm_argv)
     source = "hotkey" if args.hotkey else args.source
 
     if args.command == "raw":
@@ -96,6 +113,8 @@ def main() -> int:
         req.setdefault("source", source)
     elif args.command == "status":
         req = {"cmd": "status", "source": source}
+    elif args.command == "show":
+        req = {"cmd": "show", "source": source}
     elif args.command == "connect":
         req = {"cmd": "connect", "source": source}
     elif args.command == "disconnect":
@@ -141,15 +160,26 @@ def main() -> int:
     elif args.command == "nc-button":
         req = {"cmd": "set_nc_button_cycle", "args": {"mode": args.mode}, "source": source}
     elif args.command == "set":
-        val: object = args.value
-        if args.value.lower() in ("on", "true", "1", "yes", "auto"):
-            val = True
-        elif args.value.lower() in ("off", "false", "0", "no"):
-            val = False
+        low = args.value.strip().lower()
         if args.key == "voice_guidance_volume":
-            val = int(args.value)
+            try:
+                val: object = int(args.value)
+            except ValueError:
+                parser.error("voice_guidance_volume erwartet eine Ganzzahl (-2..2)")
+                return 2
         elif args.key == "connection_priority":
-            val = args.value
+            if low not in ("0", "1", "sound", "quality", "stable", "true", "false"):
+                parser.error("connection_priority erwartet 'sound' oder 'stable' (0/1)")
+                return 2
+            val = "stable" if low in ("1", "stable", "true") else "sound"
+        else:
+            if low in ("on", "true", "1", "yes", "auto"):
+                val = True
+            elif low in ("off", "false", "0", "no"):
+                val = False
+            else:
+                parser.error(f"Ungültiger Bool-Wert '{args.value}' (erwartet: on/off, true/false, 1/0)")
+                return 2
         req = {"cmd": "set_setting", "args": {"key": args.key, "value": val}, "source": source}
     else:
         parser.error("Unbekannter Befehl")

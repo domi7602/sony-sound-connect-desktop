@@ -12,6 +12,7 @@ Native Linux-Desktop-App (GTK 3 + Cinnamon System-Tray + Agenten-Modus) zur Steu
 - **Multipoint & 1-Klick-Quellenwechsel:** 2-Geräte-Modus, Kopplungsmodus, **▶ Audio**-Quellenwechsel (`0x31`), Verbinden, Trennen und Entkoppeln
 - **Desktop-Akku-Benachrichtigungen:** Automatische Cinnamon-Meldungen bei 20 % / 10 % Akku oder voller Ladung
 - **Agenten-Modus & Globale Hotkeys:** Lokaler Unix-Domain-Socket (`$XDG_RUNTIME_DIR/sony-sound-connect.sock`, `0600`) mit Ein/Aus-Schalter, Live-Protokoll in der App und CLI-Brücke (`./ctl`)
+- **Linux System Dashboard:** Startbutton im System-Tab und Tray-Menü für CPU, RAM, GPU, Netzwerk und Prozesse
 
 ## CLI / Agenten-Modus Beispiele
 

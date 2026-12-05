@@ -6,6 +6,7 @@ and verified live against Sony ULT WEAR (WH-ULT900N, firmware 2.1.0).
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import struct
@@ -13,7 +14,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 MDR_V2_UUID = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
 
@@ -60,6 +61,12 @@ CMD_NCASM_GET_PARAM = 0x66
 CMD_NCASM_RET_PARAM = 0x67
 CMD_NCASM_SET_PARAM = 0x68
 CMD_NCASM_NTFY_PARAM = 0x69
+
+CMD_ALERT_GET_CAPABILITY = 0x90
+CMD_ALERT_SET_STATUS = 0x94
+CMD_ALERT_NTFY_STATUS = 0x95
+CMD_ALERT_SET_PARAM = 0x98
+CMD_ALERT_NTFY_PARAM = 0x99
 
 CMD_PLAY_GET_CAPABILITY = 0xA0
 CMD_PLAY_RET_CAPABILITY = 0xA1
@@ -123,8 +130,17 @@ CODEC_NAMES: Dict[int, str] = {
     0x30: "LC3",
 }
 
+CUSTOM_EQ_PRESETS = (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
+
 EQ_PRESET_NAMES: Dict[int, str] = {
     0x00: "Aus",
+    0x01: "Rock",
+    0x02: "Pop",
+    0x03: "Jazz",
+    0x04: "Dance",
+    0x05: "EDM",
+    0x06: "R&B / Hip-Hop",
+    0x07: "Acoustic",
     0x10: "Hell (Bright)",
     0x11: "Aufgeregt (Excited)",
     0x12: "Weich (Mellow)",
@@ -133,9 +149,24 @@ EQ_PRESET_NAMES: Dict[int, str] = {
     0x15: "Höhenverstärkung",
     0x16: "Bassverstärkung",
     0x17: "Sprache",
+    0x20: "Gaming EQ",
+    0x21: "FPS 1",
+    0x22: "FPS 2",
+    0x23: "FPS 3",
+    0x30: "Kräftig (Heavy)",
+    0x31: "Klar (Clear)",
+    0x32: "Hart (Hard)",
+    0x33: "Sanft (Soft)",
     0xA0: "Manuell",
     0xA1: "Benutzerdefiniert 1",
     0xA2: "Benutzerdefiniert 2",
+    0xA3: "Benutzerdefiniert 3",
+    0xA4: "Benutzerdefiniert 4",
+    0xA5: "Benutzerdefiniert 5",
+    0xB0: "Artist Collab 1",
+    0xB1: "Artist Collab 2",
+    0xB2: "Artist Collab 3",
+    0xB3: "Artist Collab 4",
 }
 
 ULT_MODE_NAMES: Dict[int, str] = {
@@ -220,10 +251,16 @@ class HeadphoneState:
     call_volume_max: int = 16
     playback_status: int = 0  # 1=Play, 2=Pause, 3=Stop
 
-    # General Settings (0xD1=Multipoint, 0xD2=Touch Panel, 0xD3=Sidetone)
+    # General Settings (default 0xD1=Multipoint, 0xD2=Touch Panel, 0xD3=Sidetone; discovered via 0xD0)
+    gs_slots: Dict[str, int] = field(
+        default_factory=lambda: {"multipoint": 0xD1, "touch_panel": 0xD2, "sidetone": 0xD3}
+    )
     multipoint_enabled: bool = False
     touch_panel_enabled: bool = True
     sidetone_enabled: bool = False
+
+    # Audio upscaling InquiredType (0x01 or 0x0B depending on V2 firmware)
+    dsee_inquired_type: int = 0x01
 
     # System & Power
     pause_when_removed: bool = True
@@ -283,15 +320,24 @@ def decode_frame(raw_between_markers: bytes) -> Optional[Tuple[int, int, bytes]]
     return dtype, seq, payload
 
 
+def _c_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
+
+
 def discover_sony_devices() -> List[Tuple[str, str, int, bool]]:
     """Find paired Bluetooth devices supporting the Sony MDR v2 UUID.
 
     Returns a list of (mac, name, rfcomm_channel, is_connected).
     """
     results: List[Tuple[str, str, int, bool]] = []
+    c_env = _c_env()
     try:
         out = subprocess.check_output(
-            ["bluetoothctl", "devices"], text=True, stderr=subprocess.DEVNULL, timeout=4
+            ["bluetoothctl", "devices"], text=True, stderr=subprocess.DEVNULL, timeout=4, env=c_env
         )
     except Exception:
         return results
@@ -303,7 +349,7 @@ def discover_sony_devices() -> List[Tuple[str, str, int, bool]]:
         mac, name = m.group(1).upper(), m.group(2).strip()
         try:
             info = subprocess.check_output(
-                ["bluetoothctl", "info", mac], text=True, stderr=subprocess.DEVNULL, timeout=4
+                ["bluetoothctl", "info", mac], text=True, stderr=subprocess.DEVNULL, timeout=4, env=c_env
             )
         except Exception:
             continue
@@ -320,8 +366,11 @@ A2DP_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb"
 
 def _has_classic_acl(mac: str) -> bool:
     """Return True if kernel Bluetooth has an active Classic BR/EDR ACL link (state 1)."""
+    c_env = _c_env()
     try:
-        out = subprocess.check_output(["hcitool", "con"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+        out = subprocess.check_output(
+            ["hcitool", "con"], text=True, stderr=subprocess.DEVNULL, timeout=3, env=c_env
+        )
         mac_u = mac.upper()
         for line in out.splitlines():
             if "ACL" in line and mac_u in line.upper() and "state 1" in line:
@@ -330,7 +379,9 @@ def _has_classic_acl(mac: str) -> bool:
         pass
     # Fallback: check if PipeWire/PulseAudio exposes the BlueZ audio card
     try:
-        cards = subprocess.check_output(["pactl", "list", "cards", "short"], text=True, stderr=subprocess.DEVNULL, timeout=3)
+        cards = subprocess.check_output(
+            ["pactl", "list", "cards", "short"], text=True, stderr=subprocess.DEVNULL, timeout=3, env=c_env
+        )
         if f"bluez_card.{mac.upper().replace(':', '_')}" in cards:
             return True
     except Exception:
@@ -341,7 +392,7 @@ def _has_classic_acl(mac: str) -> bool:
 def is_bluez_connected(mac: str) -> bool:
     try:
         info = subprocess.check_output(
-            ["bluetoothctl", "info", mac], text=True, stderr=subprocess.DEVNULL, timeout=4
+            ["bluetoothctl", "info", mac], text=True, stderr=subprocess.DEVNULL, timeout=4, env=_c_env()
         )
         return "Connected: yes" in info
     except Exception:
@@ -418,7 +469,7 @@ def resolve_mdr_channel(mac: str, default: int = 18) -> int:
     """Resolve the RFCOMM channel for Sony MDR v2 UUID via sdptool."""
     try:
         out = subprocess.check_output(
-            ["sdptool", "browse", mac], text=True, stderr=subprocess.DEVNULL, timeout=3.5
+            ["sdptool", "browse", mac], text=True, stderr=subprocess.DEVNULL, timeout=3.5, env=_c_env()
         )
         blocks = out.split("\n\n")
         for block in blocks:
@@ -432,17 +483,19 @@ def resolve_mdr_channel(mac: str, default: int = 18) -> int:
 
 
 class SonyMdrClient:
-    """Thread-safe Sony MDR v2 Bluetooth RFCOMM client with live notification handling."""
+    """Thread-safe Sony MDR v2 Bluetooth RFCOMM client with 1-bit Stop-and-Wait ARQ."""
 
     def __init__(self, on_state_changed: Optional[Callable[[HeadphoneState], None]] = None):
         self.state = HeadphoneState()
         self._on_state_changed = on_state_changed
         self._sock: Optional[socket.socket] = None
-        self._send_lock = threading.Lock()
+        self._send_lock = threading.Lock()   # Raw socket write lock (frames + ACKs)
+        self._cmd_lock = threading.Lock()    # Stop-and-Wait ARQ data frame lock
+        self._ack_event = threading.Event()
         self._seq = 0
         self._running = False
         self._reader_thread: Optional[threading.Thread] = None
-        self._waiters: Dict[Tuple[int, int], Tuple[threading.Event, List[bytes]]] = {}
+        self._waiters: Dict[Tuple[int, int, Optional[int]], Tuple[threading.Event, List[bytes]]] = {}
         self._waiters_lock = threading.Lock()
 
     def connect(self, mac: str, channel: Optional[int] = None) -> None:
@@ -490,6 +543,7 @@ class SonyMdrClient:
 
     def disconnect(self) -> None:
         self._running = False
+        self._ack_event.set()
         sock = self._sock
         self._sock = None
         if sock is not None:
@@ -515,13 +569,19 @@ class SonyMdrClient:
             except Exception:
                 pass
 
-    def _send_raw(self, dtype: int, payload: bytes) -> None:
-        with self._send_lock:
-            if not self._sock:
-                raise ConnectionError("Nicht verbunden")
-            frame = encode_frame(dtype, self._seq, payload)
-            self._sock.sendall(frame)
-            self._seq = 1 - self._seq
+    def _send_data_frame(self, dtype: int, payload: bytes, ack_timeout: float = 0.45) -> None:
+        """Send a Tandem data frame with 1-bit Stop-and-Wait ARQ synchronization."""
+        with self._cmd_lock:
+            self._ack_event.clear()
+            with self._send_lock:
+                if not self._sock or not self._running:
+                    raise ConnectionError("Nicht verbunden")
+                sent_seq = self._seq
+                frame = encode_frame(dtype, sent_seq, payload)
+                self._sock.sendall(frame)
+            if not self._ack_event.wait(ack_timeout):
+                # Advance seq as fallback if device skipped or delayed ACK
+                self._seq = 1 - sent_seq
 
     def _send_ack(self, recv_seq: int) -> None:
         with self._send_lock:
@@ -533,16 +593,23 @@ class SonyMdrClient:
             except Exception:
                 pass
 
-    def request(self, dtype: int, payload: bytes, expected_cmd: Optional[int] = None, timeout: float = 1.2) -> Optional[bytes]:
+    def request(
+        self,
+        dtype: int,
+        payload: bytes,
+        expected_cmd: Optional[int] = None,
+        timeout: float = 1.2,
+    ) -> Optional[bytes]:
         if expected_cmd is None:
             expected_cmd = payload[0] + 1
-        key = (dtype, expected_cmd)
+        expected_inq: Optional[int] = payload[1] if len(payload) >= 2 else None
+        key = (dtype, expected_cmd, expected_inq)
         ev = threading.Event()
         holder: List[bytes] = []
         with self._waiters_lock:
             self._waiters[key] = (ev, holder)
         try:
-            self._send_raw(dtype, payload)
+            self._send_data_frame(dtype, payload)
             if ev.wait(timeout) and holder:
                 return holder[0]
             return None
@@ -551,7 +618,7 @@ class SonyMdrClient:
                 self._waiters.pop(key, None)
 
     def send_only(self, dtype: int, payload: bytes) -> None:
-        self._send_raw(dtype, payload)
+        self._send_data_frame(dtype, payload)
 
     def _reader_loop(self) -> None:
         buf = bytearray()
@@ -577,13 +644,17 @@ class SonyMdrClient:
                     if decoded is None:
                         continue
                     dtype, seq, payload = decoded
-                    if dtype != DTYPE_ACK:
+                    if dtype == DTYPE_ACK:
+                        self._seq = seq & 1
+                        self._ack_event.set()
+                    else:
                         self._send_ack(seq)
                         self._handle_packet(dtype, payload)
             except socket.timeout:
                 continue
             except OSError:
                 break
+        self._ack_event.set()
         if self._running:
             self._running = False
             self.state.connected = False
@@ -593,21 +664,21 @@ class SonyMdrClient:
         if not payload:
             return
         cmd = payload[0]
+        inq: Optional[int] = payload[1] if len(payload) >= 2 else None
 
-        # Wake any waiting synchronous request
-        with self._waiters_lock:
-            waiter = self._waiters.get((dtype, cmd))
-            if waiter is not None:
-                ev, holder = waiter
-                holder.append(payload)
-                ev.set()
-
-        # Update state from both RET and NTFY packets
+        # Update state BEFORE waking synchronous request waiters so callers see fresh state immediately
         changed = False
         if dtype == DTYPE_DATA_MDR:
             changed = self._parse_table1(cmd, payload)
         elif dtype == DTYPE_DATA_MDR_NO2:
             changed = self._parse_table2(cmd, payload)
+
+        with self._waiters_lock:
+            waiter = self._waiters.get((dtype, cmd, inq)) or self._waiters.get((dtype, cmd, None))
+            if waiter is not None:
+                ev, holder = waiter
+                holder.append(payload)
+                ev.set()
 
         if changed:
             self._emit()
@@ -650,18 +721,27 @@ class SonyMdrClient:
                 self.state.auto_power_off_when_removed = p[2] == 0x10
                 return True
 
-        # EQ Capability (0x51)
+        # EQ Capability (0x51: p[2]=bandCount, p[3]=levelSteps, p[4]=ultModeType, p[5]=presetCount, p[6..]=[id, nameLen, name...])
         if cmd == CMD_EQEBB_RET_CAPABILITY and inq == self.state.eq_inquired_type and len(p) >= 6:
-            num_bands = p[2]
             level_steps = p[3]
-            self.state.eq_center = p[4] if p[4] > 0 else (level_steps // 2)
+            if level_steps > 1:
+                self.state.eq_center = level_steps // 2
             num_presets = p[5]
-            presets = []
+            presets: List[int] = []
             off = 6
             for _ in range(num_presets):
-                if off + 2 <= len(p):
-                    presets.append(p[off])
-                    off += 2
+                if off + 2 > len(p):
+                    break
+                pid = p[off]
+                name_len = p[off + 1]
+                if off + 2 + name_len > len(p):
+                    break
+                presets.append(pid)
+                if name_len > 0 and pid not in EQ_PRESET_NAMES:
+                    cname = p[off + 2 : off + 2 + name_len].decode("utf-8", errors="ignore").strip()
+                    if cname:
+                        EQ_PRESET_NAMES[pid] = cname
+                off += 2 + name_len
             if presets:
                 self.state.eq_available_presets = presets
             return True
@@ -679,13 +759,13 @@ class SonyMdrClient:
                 off += 3
                 if btype == 0x10:
                     labels.append("Clear Bass")
-                elif btype == 0x01:
+                elif btype in (0x01, 0x21):
                     if val >= 1000:
                         khz = val / 1000.0
                         labels.append(f"{khz:g} kHz")
                     else:
                         labels.append(f"{val} Hz")
-                elif btype == 0x02:
+                elif btype in (0x02, 0x22):
                     labels.append(f"{val} kHz")
                 else:
                     labels.append(f"Band {len(labels) + 1}")
@@ -732,22 +812,61 @@ class SonyMdrClient:
                 self.state.call_volume = p[2]
                 return True
 
+        # Alert / Confirmation Prompts (0x99 -> reply 0x98 POSITIVE=0x01 asynchronously so _reader_loop never blocks on ARQ ACK)
+        # Required by Sony firmware when toggling Touch Panel (msg 0x0A..0x0D), Multipoint (0x06/0x07/0x70), etc.
+        if cmd == CMD_ALERT_NTFY_PARAM:
+            try:
+                reply_payload: Optional[bytes] = None
+                if inq in (0x00, 0x03, 0x05) and len(p) >= 4:
+                    msg_type, action_type = p[2], p[3]
+                    if action_type in (0x01, 0x02):
+                        reply_payload = bytes([CMD_ALERT_SET_PARAM, inq, msg_type, 0x01])
+                elif inq == 0x06 and len(p) >= 5:
+                    flex_msg_type, num_items = p[2], p[3]
+                    if len(p) > 4 + num_items and p[4 + num_items] in (0x01, 0x02):
+                        reply_payload = bytes([CMD_ALERT_SET_PARAM, 0x06, flex_msg_type, 0x01])
+                if reply_payload is not None:
+                    def _auto_confirm(pl: bytes = reply_payload) -> None:
+                        try:
+                            self.send_only(DTYPE_DATA_MDR, pl)
+                        except Exception:
+                            pass
+
+                    threading.Thread(target=_auto_confirm, daemon=True).start()
+            except Exception:
+                pass
+            return False
+
+        # General Settings Capability (0xD1): dynamically map subject strings to 0xD1..0xD4 slots
+        if cmd == CMD_GS_RET_CAPABILITY and inq in (0xD1, 0xD2, 0xD3, 0xD4) and len(p) >= 5:
+            slen = p[4]
+            if len(p) >= 5 + slen:
+                subj = p[5 : 5 + slen].decode("utf-8", errors="ignore").upper()
+                if "MULTIPOINT" in subj:
+                    self.state.gs_slots["multipoint"] = inq
+                elif "TOUCH" in subj:
+                    self.state.gs_slots["touch_panel"] = inq
+                elif "SIDETONE" in subj:
+                    self.state.gs_slots["sidetone"] = inq
+            return False
+
         # General Settings (0xD7 / 0xD9): 0x00=ON, 0x01=OFF
         if cmd in (CMD_GS_RET_PARAM, CMD_GS_NTFY_PARAM) and len(p) >= 4:
             val_on = p[3] == 0x00
-            if inq == 0xD1:
+            if inq == self.state.gs_slots.get("multipoint", 0xD1):
                 self.state.multipoint_enabled = val_on
                 return True
-            if inq == 0xD2:
+            if inq == self.state.gs_slots.get("touch_panel", 0xD2):
                 self.state.touch_panel_enabled = val_on
                 return True
-            if inq == 0xD3:
+            if inq == self.state.gs_slots.get("sidetone", 0xD3):
                 self.state.sidetone_enabled = val_on
                 return True
 
         # Audio (0xE7 / 0xE9)
         if cmd in (CMD_AUDIO_RET_PARAM, CMD_AUDIO_NTFY_PARAM) and len(p) >= 3:
-            if inq == 0x01:
+            if inq in (0x01, 0x0B):
+                self.state.dsee_inquired_type = inq
                 self.state.dsee_setting = p[2]  # 0=Off, 1=Auto
                 return True
             if inq == 0x02:
@@ -852,8 +971,16 @@ class SonyMdrClient:
 
     def refresh_all(self) -> None:
         """Query all supported device information and settings."""
+        if self._running:
+            self.request(DTYPE_DATA_MDR, bytes([CMD_CONNECT_GET_PROTOCOL_INFO, 0x00]), timeout=0.6)
+            # Enable firmware confirmation alerts (Fixed & Flexible messages) so settings like Touch Panel & Multipoint commit
+            try:
+                self.send_only(DTYPE_DATA_MDR, bytes([CMD_ALERT_SET_STATUS, 0x00, 0x00]))
+                self.send_only(DTYPE_DATA_MDR, bytes([CMD_ALERT_SET_STATUS, 0x06, 0x00]))
+            except Exception:
+                pass
+
         queries = [
-            (DTYPE_DATA_MDR, bytes([CMD_CONNECT_GET_PROTOCOL_INFO, 0x00])),
             (DTYPE_DATA_MDR, bytes([CMD_CONNECT_GET_DEVICE_INFO, 0x01])),
             (DTYPE_DATA_MDR, bytes([CMD_CONNECT_GET_DEVICE_INFO, 0x02])),
             (DTYPE_DATA_MDR, bytes([CMD_POWER_GET_STATUS, 0x00])),
@@ -870,9 +997,14 @@ class SonyMdrClient:
             (DTYPE_DATA_MDR, bytes([CMD_PLAY_GET_PARAM, 0x21])),
             (DTYPE_DATA_MDR, bytes([CMD_AUDIO_GET_PARAM, 0x01])),
             (DTYPE_DATA_MDR, bytes([CMD_AUDIO_GET_PARAM, 0x02])),
+            (DTYPE_DATA_MDR, bytes([CMD_GS_GET_CAPABILITY, 0xD1])),
+            (DTYPE_DATA_MDR, bytes([CMD_GS_GET_CAPABILITY, 0xD2])),
+            (DTYPE_DATA_MDR, bytes([CMD_GS_GET_CAPABILITY, 0xD3])),
+            (DTYPE_DATA_MDR, bytes([CMD_GS_GET_CAPABILITY, 0xD4])),
             (DTYPE_DATA_MDR, bytes([CMD_GS_GET_PARAM, 0xD1])),
             (DTYPE_DATA_MDR, bytes([CMD_GS_GET_PARAM, 0xD2])),
             (DTYPE_DATA_MDR, bytes([CMD_GS_GET_PARAM, 0xD3])),
+            (DTYPE_DATA_MDR, bytes([CMD_GS_GET_PARAM, 0xD4])),
             (DTYPE_DATA_MDR, bytes([CMD_POWER_GET_PARAM, 0x05])),
             (DTYPE_DATA_MDR, bytes([CMD_SYSTEM_GET_PARAM, 0x01])),
             (DTYPE_DATA_MDR_NO2, bytes([T2_PERI_GET_STATUS, 0x02])),
@@ -928,13 +1060,20 @@ class SonyMdrClient:
         bands: Optional[List[int]] = None,
     ) -> None:
         """Set Preset EQ, ULT Bass Mode (0=Off, 1=ULT1, 2=ULT2), and optional 6-band levels (-10..+10)."""
-        if bands is not None:
+        pid = preset_id & 0xFF
+        # If a non-supported factory preset was requested with custom bands, fall back to Custom (0xA0)
+        if pid not in CUSTOM_EQ_PRESETS and self.state.eq_available_presets and pid not in self.state.eq_available_presets:
+            if bands is not None:
+                pid = next((p for p in CUSTOM_EQ_PRESETS if p in self.state.eq_available_presets), 0xA0)
+        # Sony MDR v2 only accepts custom band steps for Custom/User slots (0xA0..0xA5);
+        # factory presets (Off 0x00, 0x01..0x33, etc.) must send band_count = 0x00.
+        if bands is not None and pid in CUSTOM_EQ_PRESETS:
             center = self.state.eq_center
             encoded = [max(0, min(20, int(v) + center)) for v in bands]
             payload = bytes([
                 CMD_EQEBB_SET_PARAM,
                 0x03,
-                preset_id & 0xFF,
+                pid,
                 ult_mode & 0xFF,
                 len(encoded),
                 *encoded,
@@ -943,7 +1082,7 @@ class SonyMdrClient:
             payload = bytes([
                 CMD_EQEBB_SET_PARAM,
                 0x03,
-                preset_id & 0xFF,
+                pid,
                 ult_mode & 0xFF,
                 0x00,
             ])
@@ -951,16 +1090,19 @@ class SonyMdrClient:
         # Re-read actual EQ bands & ULT mode from headphones so preset curves sync cleanly
         time.sleep(0.08)
         self.request(DTYPE_DATA_MDR, bytes([CMD_EQEBB_GET_PARAM, 0x03]), timeout=0.6)
+        self._emit()
 
     def set_music_volume(self, vol: int) -> None:
         v = max(0, min(self.state.music_volume_max, int(vol)))
         self.send_only(DTYPE_DATA_MDR, bytes([CMD_PLAY_SET_PARAM, 0x20, v]))
         self.state.music_volume = v
+        self._emit()
 
     def set_call_volume(self, vol: int) -> None:
         v = max(0, min(self.state.call_volume_max, int(vol)))
         self.send_only(DTYPE_DATA_MDR, bytes([CMD_PLAY_SET_PARAM, 0x21, v]))
         self.state.call_volume = v
+        self._emit()
 
     def send_playback_control(self, control_code: int) -> None:
         """control_code: 0x07=PLAY, 0x01=PAUSE, 0x02=TRACK_UP, 0x03=TRACK_DOWN"""
@@ -968,41 +1110,54 @@ class SonyMdrClient:
 
     def set_dsee(self, auto_enabled: bool) -> None:
         val = 0x01 if auto_enabled else 0x00
-        self.send_only(DTYPE_DATA_MDR, bytes([CMD_AUDIO_SET_PARAM, 0x01, val]))
-        self.state.dsee_setting = val
-        time.sleep(0.08)
+        inq = self.state.dsee_inquired_type
+        self.send_only(DTYPE_DATA_MDR, bytes([CMD_AUDIO_SET_PARAM, inq, val]))
+        time.sleep(0.10)
+        if self.request(DTYPE_DATA_MDR, bytes([CMD_AUDIO_GET_PARAM, inq]), timeout=0.6) is None:
+            self.state.dsee_setting = val
         self.request(DTYPE_DATA_MDR, bytes([CMD_COMMON_GET_STATUS, 0x03]), timeout=0.5)
+        self._emit()
 
     def set_connection_priority(self, stable_connection: bool) -> None:
         """0 = Priority on Sound Quality, 1 = Priority on Stable Connection."""
         val = 0x01 if stable_connection else 0x00
         self.send_only(DTYPE_DATA_MDR, bytes([CMD_AUDIO_SET_PARAM, 0x02, val]))
-        self.state.connection_priority = val
+        time.sleep(0.15)
+        if self.request(DTYPE_DATA_MDR, bytes([CMD_AUDIO_GET_PARAM, 0x02]), timeout=0.6) is None:
+            self.state.connection_priority = val
         self._emit()
 
-    def set_general_setting(self, inquired_type: int, enabled: bool) -> None:
-        """0xD1=Multipoint, 0xD2=Touch Panel, 0xD3=Sidetone. Sony boolean: 0x00=ON, 0x01=OFF."""
+    def set_general_setting(self, inquired_type: Union[int, str], enabled: bool) -> None:
+        """Set Multipoint / Touch Panel / Sidetone via dynamic GS slot. Sony boolean: 0x00=ON, 0x01=OFF."""
+        role_map = {0xD1: "multipoint", 0xD2: "touch_panel", 0xD3: "sidetone"}
+        if isinstance(inquired_type, str):
+            slot = self.state.gs_slots.get(inquired_type, 0xD2)
+        else:
+            role = role_map.get(inquired_type)
+            slot = self.state.gs_slots.get(role, inquired_type) if role else inquired_type
         val = 0x00 if enabled else 0x01
-        self.send_only(DTYPE_DATA_MDR, bytes([CMD_GS_SET_PARAM, inquired_type, 0x00, val]))
-        if inquired_type == 0xD1:
-            self.state.multipoint_enabled = enabled
-        elif inquired_type == 0xD2:
-            self.state.touch_panel_enabled = enabled
-        elif inquired_type == 0xD3:
-            self.state.sidetone_enabled = enabled
+        self.send_only(DTYPE_DATA_MDR, bytes([CMD_GS_SET_PARAM, slot, 0x00, val]))
+        # Allow reader thread to auto-confirm any CMD_ALERT_NTFY_PARAM (0x99 -> 0x98 POSITIVE)
+        # and then verify actual hardware state via CMD_GS_GET_PARAM (0xD6).
+        time.sleep(0.20)
+        self.request(DTYPE_DATA_MDR, bytes([CMD_GS_GET_PARAM, slot]), timeout=0.6)
         self._emit()
 
     def set_pause_when_removed(self, enabled: bool) -> None:
         val = 0x00 if enabled else 0x01
         self.send_only(DTYPE_DATA_MDR, bytes([CMD_SYSTEM_SET_PARAM, 0x01, val]))
-        self.state.pause_when_removed = enabled
+        time.sleep(0.10)
+        if self.request(DTYPE_DATA_MDR, bytes([CMD_SYSTEM_GET_PARAM, 0x01]), timeout=0.6) is None:
+            self.state.pause_when_removed = enabled
         self._emit()
 
     def set_auto_power_off_when_removed(self, enabled: bool) -> None:
         # 0x10 = POWER_OFF_WHEN_REMOVED_FROM_EARS, 0x11 = POWER_OFF_DISABLE
         cur = 0x10 if enabled else 0x11
         self.send_only(DTYPE_DATA_MDR, bytes([CMD_POWER_SET_PARAM, 0x05, cur, 0x10]))
-        self.state.auto_power_off_when_removed = enabled
+        time.sleep(0.10)
+        if self.request(DTYPE_DATA_MDR, bytes([CMD_POWER_GET_PARAM, 0x05]), timeout=0.6) is None:
+            self.state.auto_power_off_when_removed = enabled
         self._emit()
 
     def set_voice_guidance_enabled(self, enabled: bool) -> None:
@@ -1010,21 +1165,32 @@ class SonyMdrClient:
         val = 0x00 if enabled else 0x01
         lang = self.state.voice_guidance_language or 0x01
         self.send_only(DTYPE_DATA_MDR_NO2, bytes([T2_VG_SET_PARAM, 0x01, val, lang]))
-        self.state.voice_guidance_enabled = enabled
-        time.sleep(0.08)
-        self.request(DTYPE_DATA_MDR_NO2, bytes([T2_VG_GET_PARAM, 0x01]), timeout=0.5)
+        time.sleep(0.10)
+        if self.request(DTYPE_DATA_MDR_NO2, bytes([T2_VG_GET_PARAM, 0x01]), timeout=0.6) is None:
+            self.state.voice_guidance_enabled = enabled
+        self._emit()
 
-    def set_voice_guidance_volume(self, vol: int) -> None:
+    def set_voice_guidance_volume(self, vol: int, feedback_sound: bool = False) -> None:
+        """Set Voice Guidance volume (-2..+2).
+
+        Sony MDR v2 Table 2 VOICE_GUIDANCE_SET_PARAM (0x48, inq=0x20) requires 4 bytes:
+        [0x48, 0x20, signed_vol_byte, feedback_sound_on_off (0x00=ON, 0x01=OFF)].
+        """
         v = max(-2, min(2, int(vol)))
-        self.send_only(DTYPE_DATA_MDR_NO2, bytes([T2_VG_SET_PARAM, 0x20, v & 0xFF]))
-        self.state.voice_guidance_volume = v
+        fb = 0x00 if feedback_sound else 0x01
+        self.send_only(DTYPE_DATA_MDR_NO2, bytes([T2_VG_SET_PARAM, 0x20, v & 0xFF, fb]))
+        time.sleep(0.10)
+        if self.request(DTYPE_DATA_MDR_NO2, bytes([T2_VG_GET_PARAM, 0x20]), timeout=0.6) is None:
+            self.state.voice_guidance_volume = v
         self._emit()
 
     def set_pairing_mode(self, enabled: bool) -> None:
         # [0x34, 0x02, bt_mode (0x00=NORMAL, 0x01=INQUIRY_SCAN), enable_disable (0x00=ENABLE)]
         mode = 0x01 if enabled else 0x00
         self.send_only(DTYPE_DATA_MDR_NO2, bytes([T2_PERI_SET_STATUS, 0x02, mode, 0x00]))
-        self.state.pairing_mode = enabled
+        time.sleep(0.12)
+        if self.request(DTYPE_DATA_MDR_NO2, bytes([T2_PERI_GET_STATUS, 0x02]), timeout=0.6) is None:
+            self.state.pairing_mode = enabled
         self._emit()
 
     def control_multipoint_device(self, mac: str, action: int) -> None:
@@ -1081,6 +1247,7 @@ class SonyMdrClient:
             "ult_mode": s.ult_mode,
             "eq_preset_id": s.eq_preset_id,
             "eq_preset_name": EQ_PRESET_NAMES.get(s.eq_preset_id, f"0x{s.eq_preset_id:02X}"),
+            "eq_available_presets": list(s.eq_available_presets),
             "eq_band_labels": list(s.eq_band_labels),
             "eq_bands": list(s.eq_bands),
             "music_volume": s.music_volume,
