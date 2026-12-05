@@ -2,6 +2,21 @@
 
 Native Linux-Desktop-App (GTK 3 + Cinnamon System-Tray + Agenten-Modus) zur Steuerung deiner **Sony ULT WEAR** (und kompatibler Sony MDR v2 Kopfhörer) direkt über Bluetooth RFCOMM – entwickelt anhand der Protokollanalyse deiner installierten **Sony Sound Connect**-Android-APK (`com.sony.songpal.mdr`).
 
+Dieses unabhängige Projekt ist keine offizielle Sony-Anwendung. Die Protokollimplementierung dokumentiert einen Test mit ULT WEAR (WH-ULT900N, Firmware 2.1.0). Andere Modelle und Firmwarestände können abweichende Funktionen besitzen.
+
+## Starten unter Linux Mint
+
+Vorausgesetzt werden Python 3, GTK 3 mit PyGObject/Pycairo und ein funktionierender Bluetooth-Stack. PipeWire bzw. dessen Audio-Werkzeuge sind für die Profilumschaltung erforderlich; Ayatana AppIndicator ist optional für die Tray-Integration.
+
+```bash
+git clone https://github.com/domi7602/sony-sound-connect-desktop.git
+cd sony-sound-connect-desktop
+sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 bluez
+./run.sh
+```
+
+Kopple die Kopfhörer zunächst über die Bluetooth-Einstellungen des Desktops. Starte dann die Anwendung und stelle die Verbindung her. Für die CLI muss die Desktop-App laufen und der Agenten-Modus aktiviert sein.
+
 ## Funktionen
 
 - **Live-Statusleiste & Cinnamon-Tray:** Modellname, Firmware, Akkustand (`%` + Ladestatus), aktiver Codec (`SBC` / `AAC` / `LDAC`), ULT-, DSEE- & Agenten-Modus-Badge
@@ -36,3 +51,25 @@ Native Linux-Desktop-App (GTK 3 + Cinnamon System-Tray + Agenten-Modus) zur Steu
 # Bluetooth-Codec auf SBC-XQ umschalten
 ./ctl codec set a2dp-sink-sbc_xq
 ```
+
+
+## Aufbau
+
+| Datei | Aufgabe |
+| --- | --- |
+| [app.py](app.py) | GTK-Oberfläche und Anwendungssteuerung |
+| [mdr_protocol.py](mdr_protocol.py) | Bluetooth-Kommunikation mit dem Kopfhörer |
+| [desktop_integration.py](desktop_integration.py) | Audio-Profile, Benachrichtigungen und Konfiguration |
+| [agent_server.py](agent_server.py) | Lokale JSON-RPC-Kommunikation über Unix-Socket |
+| [ctl.py](ctl.py) | Kommandozeilen-Client |
+
+## Fehlerbehebung
+
+- Gerät nicht gefunden: Bluetooth aktivieren, Kopplung und Erreichbarkeit prüfen.
+- Codec fehlt: Die verfügbaren Audio-Profile hängen von Gerät, Treiber und PipeWire-Konfiguration ab.
+- CLI antwortet nicht: Laufende App und Agenten-Modus prüfen. Der Socket ist lokal mit Dateirechten 0600; bei fehlendem XDG-Runtime-Verzeichnis gibt es einen benutzerspezifischen Pfad unter /tmp.
+- Funktionen fehlen: Nicht alle Sony-Kopfhörer unterstützen dieselben MDR-Kommandos. Keine unbekannten Protokollbefehle auf ungetesteter Hardware ausführen.
+
+## Lizenz
+
+Eine separate Lizenzdatei liegt derzeit nicht im Repository.
