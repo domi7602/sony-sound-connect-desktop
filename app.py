@@ -1074,7 +1074,9 @@ class SoundConnectWindow(Gtk.Window):
             self.set_icon_name("audio-headphones")
         self.set_default_size(1280, 820)
         self.set_size_request(900, 620)
-        self.set_position(Gtk.WindowPosition.CENTER)
+        # Wayland ignores window positioning, so only center on X11.
+        if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland"):
+            self.set_position(Gtk.WindowPosition.CENTER)
 
         self._apply_css()
 
@@ -1944,7 +1946,7 @@ class SoundConnectWindow(Gtk.Window):
         )
         r5, self.batt_notif_switch = self._make_switch_row(
             "Desktop-Akku-Benachrichtigungen",
-            "Zeigt Cinnamon-Meldungen bei 20 %, 10 % Akku und wenn voll geladen",
+            "Zeigt Desktop-Meldungen bei 20 %, 10 % Akku und wenn voll geladen",
             self._on_batt_notif_toggled,
         )
         self.batt_notif_switch.set_active(bool(self._config.get("battery_notifications", True)))
@@ -2094,11 +2096,11 @@ class SoundConnectWindow(Gtk.Window):
         agent_card.pack_start(sock_lbl, False, False, 0)
 
         # Global Hotkey Commands card
-        hk_card = self._make_card("Globale Cinnamon-Tastenkürzel", "input-gaming-symbolic")
+        hk_card = self._make_card("Globale Tastenkürzel", "input-gaming-symbolic")
         left_col.pack_start(hk_card, False, False, 0)
 
         hk_hint = Gtk.Label(
-            label="Kopiere einen Befehl und trage ihn unter Systemeinstellungen → Tastatur → Tastenkombinationen ein:",
+            label="Kopiere einen Befehl und trage ihn unter Systemeinstellungen → Kurzbefehle → Benutzerdefinierte Kurzbefehle ein:",
             xalign=0,
         )
         hk_hint.set_line_wrap(True)
@@ -2613,7 +2615,7 @@ class SoundConnectWindow(Gtk.Window):
 
             self._update_profile_summary()
 
-            # Mirror into Cinnamon tray submenu
+            # Mirror into tray submenu
             if self._tray_profiles_submenu is not None:
                 for child in self._tray_profiles_submenu.get_children():
                     self._tray_profiles_submenu.remove(child)

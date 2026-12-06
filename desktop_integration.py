@@ -4,7 +4,7 @@ Handles:
 - Persistent user config & unlimited local Sound Profiles (EQ + ULT + ANC + DSEE)
 - PipeWire / PulseAudio Bluetooth codec & profile switching via pactl
 - Active microphone / call detection for Auto-Ambient mode
-- Cinnamon desktop notifications via notify-send
+- Desktop notifications via notify-send
 """
 
 from __future__ import annotations
@@ -273,7 +273,7 @@ def is_call_or_mic_active(mac: str) -> bool:
 
 
 def send_notification(title: str, body: str, urgency: str = "normal") -> None:
-    """Show a native Cinnamon desktop notification via notify-send."""
+    """Show a native desktop notification via notify-send."""
     cmd = ["notify-send", "-a", "Sony Sound Connect", "-u", urgency]
     if os.path.exists(ICON_PATH):
         cmd.extend(["-i", ICON_PATH])

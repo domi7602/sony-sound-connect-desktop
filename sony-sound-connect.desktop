@@ -2,8 +2,8 @@
 Type=Application
 Name=Sony Sound Connect Desktop
 Comment=Steuerung für Sony ULT WEAR & MDR v2 Kopfhörer
-Exec=/home/dominik/Desktop/GitHub-Projekte/Linux-Desktop/sony-sound-connect-desktop/run.sh
-Icon=/home/dominik/Desktop/GitHub-Projekte/Linux-Desktop/sony-sound-connect-desktop/icon.svg
+Exec=sony-sound-connect
+Icon=sony-sound-connect
 StartupWMClass=sony-sound-connect
 Terminal=false
 Categories=AudioVideo;Audio;Settings;

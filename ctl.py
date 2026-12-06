@@ -19,7 +19,7 @@ def main() -> int:
         "--source",
         choices=["agent", "hotkey", "cli"],
         default="agent",
-        help="Aufrufer-Quelle (agent prüft den Agenten-Modus-Schalter; hotkey für Cinnamon-Tastenkürzel)",
+        help="Aufrufer-Quelle (agent prüft den Agenten-Modus-Schalter; hotkey für globale Tastenkürzel)",
     )
     parser.add_argument("--hotkey", action="store_true", help="Kurzform für --source hotkey")
 
